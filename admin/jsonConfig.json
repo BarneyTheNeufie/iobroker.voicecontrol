@@ -4,8 +4,28 @@
   "items": {
     "infoText": {
       "type": "staticText",
-      "text": "Sende Sprachbefehle von der Uhr an den Datenpunkt 'voicecontrol.0.command' (ack: false). Mehrere Synonyme pro Zeile mit Komma trennen.",
+      "text": "Sende Sprachbefehle von der Uhr an 'voicecontrol.0.command' (ack: false). Mehrere Synonyme mit Komma trennen. Kein automatischer Scan beim Start – nutze die Buttons unten.",
       "xs": 12
+    },
+    "scanButton": {
+      "type": "sendTo",
+      "variant": "contained",
+      "label": "Geräte jetzt scannen",
+      "command": "rescan",
+      "showProcessIndicator": true,
+      "xs": 12,
+      "sm": 6,
+      "md": 4
+    },
+    "clearInactiveButton": {
+      "type": "sendTo",
+      "variant": "outlined",
+      "label": "Inaktive Auto-Vorschläge löschen",
+      "command": "clearInactiveAuto",
+      "showProcessIndicator": true,
+      "xs": 12,
+      "sm": 6,
+      "md": 4
     },
     "commandRules": {
       "type": "table",
@@ -16,7 +36,7 @@
           "attr": "enabled",
           "title": "Aktiv",
           "width": "7%",
-          "default": true
+          "default": false
         },
         {
           "type": "text",

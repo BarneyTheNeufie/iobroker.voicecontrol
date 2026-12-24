@@ -3,12 +3,70 @@
 const utils = require('@iobroker/adapter-core');
 
 const DEFAULT_SCAN_PREFIXES = ['alias.0.', 'shelly.', 'sonoff.', 'tuya.', 'ham.', 'hs100.'];
-const SWITCH_SUFFIX_RE = /\.(switch|power|relay\d*\.switch|switch\.on|on|state)$/i;
+
+// Nur fest bekannte Tuya-Schaltpunkte (alles andere von Tuya wird ignoriert!)
+const KNOWN_TUYA_SWITCHES = {
+    'tuya.0.47577037dc4f22601f0a.20': 'Treppenhaus LED',
+    'tuya.0.bf1e819bc41999286ahwyz.20': 'Wohnzimmer LED Sofa',
+    'tuya.0.bf62b4f4e839758467ne9r.20': 'Wohnzimmer LED',
+    'tuya.0.bfd018c5e5ad03d09b6bhj.20': 'Küchenlampe',
+    'tuya.0.bfd018c5e5ad03d09b6bhj.54': 'Küchenlampe Blau',
+    'tuya.0.bfd018c5e5ad03d09b6bhj.63': 'Küchenlampe Weiß',
+    'tuya.0.bf434496d5412dc474bapa.20': 'Flur Deckenleuchte',
+    'tuya.0.bf434496d5412dc474bapa.54': 'Flur Deckenleuchte Blau',
+    'tuya.0.bf434496d5412dc474bapa.63': 'Flur Deckenleuchte Weiß',
+    'tuya.0.bf31c125f5061dc553zmaq.1': 'Kleine Flurlampe',
+    'tuya.0.bfc783d7fd3a1c5c55xgxr.1': 'Terrasse Außenlicht',
+};
 
 /**
- * Erzeugt einen sauberen, sprechbaren Gerätenamen aus common.name oder Objekt-ID.
+ * Strenger Filter: Lässt NUR echte Ein/Aus-Schaltaktoren durch.
+ * Alles Unklare (Identify, Info, Update, Cloud, Timer, Reset, unbekannte Tuya-DPs) fliegt raus.
+ */
+function isStrictSwitchActuator(id, obj) {
+    if (!obj || !obj.common) return false;
+    const c = obj.common;
+
+    if (c.type !== 'boolean' || c.write === false) return false;
+
+    if (
+        /(accessory-information|\.identify$|\.info\.|downloadscripts|\.update$|cloud|timer|reset|reboot|ota|led_enable|button|autooff|autoon|overtemp|overpower)/i.test(
+            id
+        )
+    ) {
+        return false;
+    }
+
+    if (id.startsWith('tuya.')) {
+        return Object.prototype.hasOwnProperty.call(KNOWN_TUYA_SWITCHES, id);
+    }
+    if (id.startsWith('shelly.')) {
+        return /\.Relay\d*\.Switch$/i.test(id);
+    }
+    if (id.startsWith('sonoff.')) {
+        return /\.POWER\d*$/i.test(id);
+    }
+    if (id.startsWith('ham.')) {
+        return /\.Switch\.On$/i.test(id);
+    }
+    if (id.startsWith('hs100.')) {
+        return /\.state$/i.test(id);
+    }
+    if (id.startsWith('alias.0.')) {
+        return /\.(Switch|Relay)$/i.test(id);
+    }
+
+    return false;
+}
+
+/**
+ * Erzeugt einen sauberen, sprechbaren Gerätenamen.
  */
 function generateSpokenName(id, obj) {
+    if (Object.prototype.hasOwnProperty.call(KNOWN_TUYA_SWITCHES, id)) {
+        return KNOWN_TUYA_SWITCHES[id];
+    }
+
     let raw = '';
     if (obj && obj.common && obj.common.name) {
         raw =
@@ -17,7 +75,6 @@ function generateSpokenName(id, obj) {
                 : String(obj.common.name);
     }
 
-    // Fallback: vorletztes Segment der ID nutzen (z. B. Wandlampe aus alias.0.Wohnzimmer.Wandlampe.Switch)
     if (!raw || /^(switch|power|on|state|relay\d*|1|20)$/i.test(raw.trim())) {
         const parts = id.split('.');
         raw = parts.length >= 2 ? parts[parts.length - 2] : id;
@@ -25,7 +82,7 @@ function generateSpokenName(id, obj) {
 
     return raw
         .replace(/[_-]+/g, ' ')
-        .replace(/#[a-f0-9]+#\d+/gi, '') // Shelly-IDs entfernen
+        .replace(/#[a-f0-9]+#\d+/gi, '')
         .replace(/\b(power|switch|relay\d*|on|state)\b/gi, '')
         .replace(/\s+/g, ' ')
         .trim();
@@ -51,9 +108,6 @@ function safeParseArray(val) {
     }
 }
 
-/**
- * Erkennt aus einem Sprachbefehl, ob ein smart_switch ein-, aus- oder umgeschaltet werden soll.
- */
 function detectSmartIntent(normalizedCmd) {
     const tokens = normalizedCmd.split(/\s+/);
     if (tokens.some((t) => ['aus', 'ausschalten', 'off', 'stop', 'deaktivieren', 'dunkel'].includes(t))) {
@@ -81,17 +135,44 @@ class VoiceControl extends utils.Adapter {
         await this.ensureStates();
         await this.subscribeStatesAsync('command');
 
-        this.log.info(`VoiceControl gestartet und lauscht auf ${this.namespace}.command`);
+        // Einmaliges automatisches Aufräumen der alten 294 Auto-Müll-Zeilen (Tannenbaum bleibt!)
+        const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
+        if (adapterObj && adapterObj.native && adapterObj.native.cleanupDoneV022 !== true) {
+            const currentRules = Array.isArray(adapterObj.native.commandRules)
+                ? adapterObj.native.commandRules
+                : [];
+            const cleanedRules = currentRules.filter(
+                (r) => r && !String(r.comment || '').startsWith('Auto-Erkennung')
+            );
+            const removed = currentRules.length - cleanedRules.length;
 
-        if (this.config.autoScanOnStart !== false) {
-            try {
-                await this.scanSwitchableDevices();
-            } catch (err) {
-                const msg = `Fehler beim Geräte-Scan: ${err.message}`;
-                this.log.error(msg);
-                await this.setStateAsync('lastError', msg, true);
-            }
+            await this.extendForeignObjectAsync(`system.adapter.${this.namespace}`, {
+                native: {
+                    commandRules: cleanedRules,
+                    cleanupDoneV022: true,
+                },
+            });
+
+            this.log.info(
+                `Einmalige Bereinigung: ${removed} alte Auto-Vorschläge entfernt, ${cleanedRules.length} eigene Regel(n) behalten. Adapter startet einmalig neu...`
+            );
+            return;
         }
+
+        const rules = Array.isArray(this.config.commandRules) ? this.config.commandRules : [];
+        const activeCount = rules.filter((r) => r && r.enabled === true).length;
+        const inactiveCount = rules.length - activeCount;
+
+        await this.setStateAsync(
+            'discovery.summary',
+            `${rules.length} Regeln gesamt (${activeCount} aktiv, ${inactiveCount} inaktiv)`,
+            true
+        );
+
+        // KEIN Auto-Scan mehr beim Start!
+        this.log.info(
+            `VoiceControl (Manueller Scan + Strenger Filter) gestartet (${activeCount} aktiv, ${inactiveCount} inaktiv).`
+        );
     }
 
     async ensureStates() {
@@ -116,8 +197,7 @@ class VoiceControl extends utils.Adapter {
     }
 
     /**
-     * Scannt alle schaltbaren booleschen Datenpunkte und trägt neue Geräte als
-     * DEAKTIVIERTE Zeilen (enabled: false) direkt in native.commandRules ein.
+     * Manueller Scan über den Button in den Instanzeinstellungen (strenger Aktor-Filter).
      */
     async scanSwitchableDevices() {
         const prefixes =
@@ -146,28 +226,20 @@ class VoiceControl extends utils.Adapter {
         for (const row of view.rows || []) {
             const id = row.id;
             const obj = row.value;
-            if (!id || !obj || !obj.common) continue;
+            if (!id || !obj) continue;
             if (!prefixes.some((p) => id.startsWith(p))) continue;
             if (knownTargets.has(id)) continue;
-
-            const c = obj.common;
-            const role = String(c.role || '').toLowerCase();
-            const isSwitchable =
-                c.type === 'boolean' &&
-                c.write !== false &&
-                (role.startsWith('switch') || role === 'button' || SWITCH_SUFFIX_RE.test(id));
-
-            if (!isSwitchable) continue;
+            if (!isStrictSwitchActuator(id, obj)) continue;
 
             const name = generateSpokenName(id, obj);
             if (!name || name.length < 2) continue;
 
             currentRules.push({
-                enabled: false,             // Aktiv-Haken ist standardmäßig AUS!
-                phrases: name,              // z. B. "Steckdose Heizung Mansarde"
-                matchType: 'contains',      // "Enthält"
-                targetId: id,               // erkannter Schalt-Datenpunkt
-                valueType: 'smart_switch',  // "Smart (an/aus/Toggle)"
+                enabled: false,
+                phrases: name,
+                matchType: 'contains',
+                targetId: id,
+                valueType: 'smart_switch',
                 targetValue: 'true',
                 comment: id.startsWith('alias.0.') ? 'Auto-Erkennung (Alias)' : 'Auto-Erkennung',
             });
@@ -179,19 +251,16 @@ class VoiceControl extends utils.Adapter {
         const activeCount = currentRules.filter((r) => r && r.enabled === true).length;
         const inactiveCount = currentRules.length - activeCount;
 
-        // Nur in system.adapter speichern, wenn wirklich neue Geräte dazugekommen sind (verhindert Neustart-Schleife!)
         if (added > 0) {
             await this.extendForeignObjectAsync(`system.adapter.${this.namespace}`, {
-                native: {
-                    commandRules: currentRules,
-                },
+                native: { commandRules: currentRules },
             });
             this.log.info(
-                `Voice-Discovery: ${added} neue Geräte als inaktive Zeilen in die Instanzeinstellungen übernommen (gesamt: ${currentRules.length}).`
+                `Manueller Scan: ${added} echte Schaltaktoren als inaktive Vorschläge hinzugefügt (gesamt: ${currentRules.length}).`
             );
         } else {
             this.log.info(
-                `Voice-Discovery: Keine neuen Geräte gefunden (${activeCount} aktiv, ${inactiveCount} inaktiv in den Instanzeinstellungen).`
+                `Manueller Scan: Keine neuen Schaltaktoren gefunden (${activeCount} aktiv, ${inactiveCount} inaktiv).`
             );
         }
 
@@ -204,6 +273,42 @@ class VoiceControl extends utils.Adapter {
         return { added, total: currentRules.length, active: activeCount, inactive: inactiveCount };
     }
 
+    /**
+     * Löscht alle noch nicht angehakten (inaktiven) Auto-Vorschläge mit einem Klick.
+     */
+    async clearInactiveAutoRules() {
+        const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
+        const currentRules = Array.isArray(adapterObj?.native?.commandRules)
+            ? adapterObj.native.commandRules
+            : [];
+
+        const keptRules = currentRules.filter((r) => {
+            if (!r) return false;
+            const isAuto = String(r.comment || '').startsWith('Auto-Erkennung');
+            const isActive = r.enabled === true;
+            return !(isAuto && !isActive);
+        });
+
+        const removed = currentRules.length - keptRules.length;
+        if (removed > 0) {
+            await this.extendForeignObjectAsync(`system.adapter.${this.namespace}`, {
+                native: { commandRules: keptRules },
+            });
+        }
+
+        const activeCount = keptRules.filter((r) => r && r.enabled === true).length;
+        const inactiveCount = keptRules.length - activeCount;
+
+        await this.setStateAsync(
+            'discovery.summary',
+            `${keptRules.length} Regeln gesamt (${activeCount} aktiv, ${inactiveCount} inaktiv)`,
+            true
+        );
+
+        this.log.info(`Bereinigung per Button: ${removed} inaktive Auto-Vorschläge gelöscht (${keptRules.length} behalten).`);
+        return { removed, total: keptRules.length };
+    }
+
     async onStateChange(id, state) {
         if (!state || state.ack) return;
         if (id !== `${this.namespace}.command`) return;
@@ -214,9 +319,6 @@ class VoiceControl extends utils.Adapter {
         await this.handleVoiceCommand(rawCmd);
     }
 
-    /**
-     * Wertet ausschließlich AKTIVE Zeilen (enabled === true) aus den Instanzeinstellungen (commandRules) aus.
-     */
     async handleVoiceCommand(rawCmd) {
         const normalized = rawCmd.toLowerCase().replace(/\s+/g, ' ').trim();
         await this.setStateAsync('lastError', '', true);
@@ -294,11 +396,33 @@ class VoiceControl extends utils.Adapter {
         try {
             if (obj.command === 'rescan') {
                 const res = await this.scanSwitchableDevices();
-                if (obj.callback) this.sendTo(obj.from, obj.command, { ok: true, ...res }, obj.callback);
+                const text =
+                    res.added > 0
+                        ? `${res.added} echte Schaltaktoren gefunden (gesamt: ${res.total}). Bitte kurz warten und F5 drücken.`
+                        : `Keine neuen Schaltaktoren gefunden (${res.active} aktiv, ${res.inactive} inaktiv).`;
+
+                if (obj.callback) {
+                    this.sendTo(obj.from, obj.command, { result: text }, obj.callback);
+                }
+                return;
+            }
+
+            if (obj.command === 'clearInactiveAuto') {
+                const res = await this.clearInactiveAutoRules();
+                const text =
+                    res.removed > 0
+                        ? `${res.removed} inaktive Auto-Vorschläge gelöscht (${res.total} behalten). Bitte kurz warten und F5 drücken.`
+                        : 'Keine inaktiven Auto-Vorschläge vorhanden.';
+
+                if (obj.callback) {
+                    this.sendTo(obj.from, obj.command, { result: text }, obj.callback);
+                }
             }
         } catch (err) {
             this.log.error(`onMessage-Fehler (${obj.command}): ${err.message}`);
-            if (obj.callback) this.sendTo(obj.from, obj.command, { ok: false, error: err.message }, obj.callback);
+            if (obj.callback) {
+                this.sendTo(obj.from, obj.command, { error: err.message }, obj.callback);
+            }
         }
     }
 
