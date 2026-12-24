@@ -3,7 +3,7 @@
 const utils = require('@iobroker/adapter-core');
 
 const DEFAULT_SCAN_PREFIXES = ['alias.0.', 'shelly.', 'sonoff.', 'tuya.', 'ham.', 'hs100.'];
-const SWITCH_SUFFIX_RE = /\.(switch|power|relay0\.switch|switch\.on|on|state)$/i;
+const SWITCH_SUFFIX_RE = /\.(switch|power|relay\d*\.switch|switch\.on|on|state)$/i;
 
 /**
  * Erzeugt einen sauberen, sprechbaren Gerätenamen aus common.name oder Objekt-ID.
@@ -18,7 +18,7 @@ function generateSpokenName(id, obj) {
     }
 
     // Fallback: vorletztes Segment der ID nutzen (z. B. Wandlampe aus alias.0.Wohnzimmer.Wandlampe.Switch)
-    if (!raw || /^(switch|power|on|state|relay|1|20)$/i.test(raw.trim())) {
+    if (!raw || /^(switch|power|on|state|relay\d*|1|20)$/i.test(raw.trim())) {
         const parts = id.split('.');
         raw = parts.length >= 2 ? parts[parts.length - 2] : id;
     }
@@ -31,9 +31,15 @@ function generateSpokenName(id, obj) {
         .trim();
 }
 
-/**
- * Parst einen JSON-String aus einem Datenpunkt sicher zu einem Array.
- */
+function toBool(val, fallback = true) {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'number') return val !== 0;
+    const s = String(val ?? '').trim().toLowerCase();
+    if (['true', '1', 'ja', 'yes', 'an', 'ein', 'on'].includes(s)) return true;
+    if (['false', '0', 'nein', 'no', 'aus', 'off'].includes(s)) return false;
+    return fallback;
+}
+
 function safeParseArray(val) {
     if (!val) return [];
     if (Array.isArray(val)) return val;
@@ -43,6 +49,23 @@ function safeParseArray(val) {
     } catch {
         return [];
     }
+}
+
+/**
+ * Erkennt aus einem Sprachbefehl, ob ein smart_switch ein-, aus- oder umgeschaltet werden soll.
+ */
+function detectSmartIntent(normalizedCmd) {
+    const tokens = normalizedCmd.split(/\s+/);
+    if (tokens.some((t) => ['aus', 'ausschalten', 'off', 'stop', 'deaktivieren', 'dunkel'].includes(t))) {
+        return 'off';
+    }
+    if (tokens.some((t) => ['toggle', 'umschalten', 'wechsel', 'wechseln'].includes(t))) {
+        return 'toggle';
+    }
+    if (tokens.some((t) => ['an', 'ein', 'einschalten', 'on', 'start', 'aktivieren'].includes(t))) {
+        return 'on';
+    }
+    return 'default';
 }
 
 class VoiceControl extends utils.Adapter {
@@ -58,7 +81,7 @@ class VoiceControl extends utils.Adapter {
         await this.ensureStates();
         await this.subscribeStatesAsync('command');
 
-        this.log.info(`VoiceControl v0.2.1 gestartet und lauscht auf ${this.namespace}.command`);
+        this.log.info(`VoiceControl gestartet und lauscht auf ${this.namespace}.command`);
 
         if (this.config.autoScanOnStart !== false) {
             try {
@@ -77,15 +100,13 @@ class VoiceControl extends utils.Adapter {
             ['lastMatched', { name: 'Zuletzt erkannter Befehl', type: 'string', role: 'text', read: true, write: false, def: '' }],
             ['status', { name: 'Status der letzten Auswertung', type: 'string', role: 'text', read: true, write: false, def: 'Bereit' }],
             ['lastError', { name: 'Letzter Fehler', type: 'string', role: 'text', read: true, write: false, def: '' }],
-            ['discovery.suggestions', { name: 'Unbestätigte Geräte-Vorschläge (INAKTIV)', type: 'string', role: 'json', read: true, write: true, def: '[]' }],
-            ['discovery.approved', { name: 'Manuell übernommene Schaltregeln (AKTIV)', type: 'string', role: 'json', read: true, write: true, def: '[]' }],
-            ['discovery.ignored', { name: 'Ignorierte Geräte-IDs', type: 'string', role: 'json', read: true, write: true, def: '[]' }],
+            ['discovery.ignored', { name: 'Ignorierte Geräte-IDs (optional)', type: 'string', role: 'json', read: true, write: true, def: '[]' }],
             ['discovery.summary', { name: 'Übersicht Geräte-Erkennung', type: 'string', role: 'text', read: true, write: false, def: '' }],
         ];
 
         await this.setObjectNotExistsAsync('discovery', {
             type: 'channel',
-            common: { name: 'Geräte-Erkennung (Vorschläge & Freigaben)' },
+            common: { name: 'Geräte-Erkennung' },
             native: {},
         });
 
@@ -95,7 +116,8 @@ class VoiceControl extends utils.Adapter {
     }
 
     /**
-     * Scannt alle schaltbaren booleschen Datenpunkte und legt neue als INAKTIVE Vorschläge an.
+     * Scannt alle schaltbaren booleschen Datenpunkte und trägt neue Geräte als
+     * DEAKTIVIERTE Zeilen (enabled: false) direkt in native.commandRules ein.
      */
     async scanSwitchableDevices() {
         const prefixes =
@@ -103,14 +125,15 @@ class VoiceControl extends utils.Adapter {
                 ? this.config.scanPrefixes
                 : DEFAULT_SCAN_PREFIXES;
 
-        const approved = safeParseArray((await this.getStateAsync('discovery.approved'))?.val);
-        const ignored = safeParseArray((await this.getStateAsync('discovery.ignored'))?.val);
-        const existingSuggestions = safeParseArray((await this.getStateAsync('discovery.suggestions'))?.val);
+        const adapterObj = await this.getForeignObjectAsync(`system.adapter.${this.namespace}`);
+        const currentRules = Array.isArray(adapterObj?.native?.commandRules)
+            ? [...adapterObj.native.commandRules]
+            : [];
 
-        const knownIds = new Set([
-            ...approved.map((r) => r.targetId),
-            ...ignored,
-            ...existingSuggestions.map((r) => r.targetId),
+        const ignored = safeParseArray((await this.getStateAsync('discovery.ignored'))?.val);
+        const knownTargets = new Set([
+            ...currentRules.map((r) => String(r?.targetId || '').trim()).filter(Boolean),
+            ...ignored.map((id) => String(id || '').trim()).filter(Boolean),
         ]);
 
         const view = await this.getObjectViewAsync('system', 'state', {
@@ -125,7 +148,7 @@ class VoiceControl extends utils.Adapter {
             const obj = row.value;
             if (!id || !obj || !obj.common) continue;
             if (!prefixes.some((p) => id.startsWith(p))) continue;
-            if (knownIds.has(id)) continue;
+            if (knownTargets.has(id)) continue;
 
             const c = obj.common;
             const role = String(c.role || '').toLowerCase();
@@ -139,44 +162,46 @@ class VoiceControl extends utils.Adapter {
             const name = generateSpokenName(id, obj);
             if (!name || name.length < 2) continue;
 
-            const lowerName = name.toLowerCase();
-            existingSuggestions.push({
-                targetId: id,
-                name,
-                source: id.startsWith('alias.0.') ? 'alias' : 'native',
-                status: 'pending', // NICHT aktiv!
-                enabled: false,    // Sicherheits-Sperre bis zur manuellen Übernahme
-                actions: [
-                    {
-                        intent: 'on',
-                        value: true,
-                        phrases: [`${lowerName} an`, `${lowerName} ein`],
-                    },
-                    {
-                        intent: 'off',
-                        value: false,
-                        phrases: [`${lowerName} aus`],
-                    },
-                ],
-                detectedAt: new Date().toISOString(),
+            currentRules.push({
+                enabled: false,             // Aktiv-Haken ist standardmäßig AUS!
+                phrases: name,              // z. B. "Steckdose Heizung Mansarde"
+                matchType: 'contains',      // "Enthält"
+                targetId: id,               // erkannter Schalt-Datenpunkt
+                valueType: 'smart_switch',  // "Smart (an/aus/Toggle)"
+                targetValue: 'true',
+                comment: id.startsWith('alias.0.') ? 'Auto-Erkennung (Alias)' : 'Auto-Erkennung',
             });
 
-            knownIds.add(id);
+            knownTargets.add(id);
             added++;
         }
 
-        await this.setStateAsync('discovery.suggestions', JSON.stringify(existingSuggestions, null, 2), true);
+        const activeCount = currentRules.filter((r) => r && r.enabled === true).length;
+        const inactiveCount = currentRules.length - activeCount;
+
+        // Nur in system.adapter speichern, wenn wirklich neue Geräte dazugekommen sind (verhindert Neustart-Schleife!)
+        if (added > 0) {
+            await this.extendForeignObjectAsync(`system.adapter.${this.namespace}`, {
+                native: {
+                    commandRules: currentRules,
+                },
+            });
+            this.log.info(
+                `Voice-Discovery: ${added} neue Geräte als inaktive Zeilen in die Instanzeinstellungen übernommen (gesamt: ${currentRules.length}).`
+            );
+        } else {
+            this.log.info(
+                `Voice-Discovery: Keine neuen Geräte gefunden (${activeCount} aktiv, ${inactiveCount} inaktiv in den Instanzeinstellungen).`
+            );
+        }
+
         await this.setStateAsync(
             'discovery.summary',
-            `${existingSuggestions.length} Vorschläge offen (${added} neu), ${approved.length} übernommen, ${ignored.length} ignoriert`,
+            `${currentRules.length} Regeln gesamt (${activeCount} aktiv, ${inactiveCount} inaktiv, ${added} neu)`,
             true
         );
 
-        this.log.info(
-            `Voice-Discovery: ${added} neue Geräte-Vorschläge gefunden (gesamt offen: ${existingSuggestions.length}, übernommen: ${approved.length}, ignoriert: ${ignored.length}).`
-        );
-
-        return { added, totalSuggestions: existingSuggestions.length, approved: approved.length, ignored: ignored.length };
+        return { added, total: currentRules.length, active: activeCount, inactive: inactiveCount };
     }
 
     async onStateChange(id, state) {
@@ -190,38 +215,64 @@ class VoiceControl extends utils.Adapter {
     }
 
     /**
-     * Führt einen Sprachbefehl aus – nutzt AUSSCHLIESSLICH manuell übernommene Regeln (discovery.approved mit enabled: true).
+     * Wertet ausschließlich AKTIVE Zeilen (enabled === true) aus den Instanzeinstellungen (commandRules) aus.
      */
     async handleVoiceCommand(rawCmd) {
         const normalized = rawCmd.toLowerCase().replace(/\s+/g, ' ').trim();
         await this.setStateAsync('lastError', '', true);
 
-        const approved = safeParseArray((await this.getStateAsync('discovery.approved'))?.val);
+        const rules = Array.isArray(this.config.commandRules) ? this.config.commandRules : [];
         let executed = 0;
 
-        for (const rule of approved) {
-            if (!rule || rule.enabled !== true || !rule.targetId || !Array.isArray(rule.actions)) continue;
+        for (const rule of rules) {
+            if (!rule || rule.enabled !== true || !rule.targetId) continue;
 
-            for (const action of rule.actions) {
-                if (!action || !Array.isArray(action.phrases)) continue;
+            const phraseList = String(rule.phrases || '')
+                .split(',')
+                .map((p) => p.toLowerCase().replace(/\s+/g, ' ').trim())
+                .filter(Boolean);
 
-                const matched = action.phrases.some((phrase) => {
-                    const p = String(phrase || '').toLowerCase().replace(/\s+/g, ' ').trim();
-                    return p && (normalized === p || normalized.includes(p));
-                });
+            if (phraseList.length === 0) continue;
 
-                if (matched) {
-                    try {
-                        await this.setForeignStateAsync(rule.targetId, action.value, false);
-                        this.log.info(`Befehl "${rawCmd}" -> ${rule.targetId} = ${action.value}`);
-                        executed++;
-                    } catch (err) {
-                        const msg = `Fehler beim Schalten von ${rule.targetId}: ${err.message}`;
-                        this.log.error(msg);
-                        await this.setStateAsync('lastError', msg, true);
+            const isExact = rule.matchType === 'exact';
+            const matched = phraseList.some((p) =>
+                isExact ? normalized === p : normalized.includes(p)
+            );
+
+            if (!matched) continue;
+
+            try {
+                let valueToWrite;
+                const vType = rule.valueType || 'smart_switch';
+
+                if (vType === 'smart_switch') {
+                    const intent = detectSmartIntent(normalized);
+                    if (intent === 'on') {
+                        valueToWrite = true;
+                    } else if (intent === 'off') {
+                        valueToWrite = false;
+                    } else if (intent === 'toggle') {
+                        const cur = await this.getForeignStateAsync(rule.targetId);
+                        valueToWrite = !toBool(cur?.val, false);
+                    } else {
+                        valueToWrite = toBool(rule.targetValue, true);
                     }
-                    break;
+                } else if (vType === 'boolean') {
+                    valueToWrite = toBool(rule.targetValue, true);
+                } else if (vType === 'number') {
+                    const n = Number(String(rule.targetValue ?? '0').replace(',', '.'));
+                    valueToWrite = Number.isNaN(n) ? 0 : n;
+                } else {
+                    valueToWrite = String(rule.targetValue ?? '');
                 }
+
+                await this.setForeignStateAsync(rule.targetId, valueToWrite, false);
+                this.log.info(`Befehl "${rawCmd}" -> ${rule.targetId} = ${valueToWrite}`);
+                executed++;
+            } catch (err) {
+                const msg = `Fehler beim Schalten von ${rule.targetId}: ${err.message}`;
+                this.log.error(msg);
+                await this.setStateAsync('lastError', msg, true);
             }
         }
 
@@ -231,88 +282,19 @@ class VoiceControl extends utils.Adapter {
         } else {
             await this.setStateAsync(
                 'status',
-                `Keine freigegebene Regel gefunden für "${rawCmd}" (Vorschläge müssen erst manuell übernommen werden).`,
+                `Keine aktive Regel gefunden für "${rawCmd}" (Aktiv-Haken in den Instanzeinstellungen prüfen).`,
                 true
             );
-            this.log.info(`Sprachbefehl ignoriert (keine freigegebene Regel): "${rawCmd}"`);
+            this.log.info(`Sprachbefehl ignoriert (keine aktive Regel): "${rawCmd}"`);
         }
     }
 
-    /**
-     * Schnittstelle für spätere Admin-UI / Buttons (rescan, approve, ignore).
-     */
     async onMessage(obj) {
         if (!obj || !obj.command) return;
-
         try {
             if (obj.command === 'rescan') {
                 const res = await this.scanSwitchableDevices();
                 if (obj.callback) this.sendTo(obj.from, obj.command, { ok: true, ...res }, obj.callback);
-                return;
-            }
-
-            if (obj.command === 'approve') {
-                const targetId = obj.message?.targetId;
-                const customName = obj.message?.name;
-                const suggestions = safeParseArray((await this.getStateAsync('discovery.suggestions'))?.val);
-                const approved = safeParseArray((await this.getStateAsync('discovery.approved'))?.val);
-                const ignored = safeParseArray((await this.getStateAsync('discovery.ignored'))?.val);
-
-                const idx = suggestions.findIndex((s) => s.targetId === targetId);
-                if (idx === -1) {
-                    if (obj.callback) this.sendTo(obj.from, obj.command, { ok: false, error: 'Vorschlag nicht gefunden' }, obj.callback);
-                    return;
-                }
-
-                const [item] = suggestions.splice(idx, 1);
-                if (customName && String(customName).trim()) {
-                    const n = String(customName).trim();
-                    const ln = n.toLowerCase();
-                    item.name = n;
-                    item.actions = [
-                        { intent: 'on', value: true, phrases: [`${ln} an`, `${ln} ein`] },
-                        { intent: 'off', value: false, phrases: [`${ln} aus`] },
-                    ];
-                }
-                item.status = 'approved';
-                item.enabled = true;
-                item.approvedAt = new Date().toISOString();
-
-                approved.push(item);
-
-                await this.setStateAsync('discovery.suggestions', JSON.stringify(suggestions, null, 2), true);
-                await this.setStateAsync('discovery.approved', JSON.stringify(approved, null, 2), true);
-                await this.setStateAsync(
-                    'discovery.summary',
-                    `${suggestions.length} Vorschläge offen, ${approved.length} übernommen, ${ignored.length} ignoriert`,
-                    true
-                );
-
-                if (obj.callback) this.sendTo(obj.from, obj.command, { ok: true }, obj.callback);
-                return;
-            }
-
-            if (obj.command === 'ignore') {
-                const targetId = obj.message?.targetId;
-                const suggestions = safeParseArray((await this.getStateAsync('discovery.suggestions'))?.val);
-                const approved = safeParseArray((await this.getStateAsync('discovery.approved'))?.val);
-                const ignored = safeParseArray((await this.getStateAsync('discovery.ignored'))?.val);
-
-                const nextSuggestions = suggestions.filter((s) => s.targetId !== targetId);
-                if (targetId && !ignored.includes(targetId)) {
-                    ignored.push(targetId);
-                }
-
-                await this.setStateAsync('discovery.suggestions', JSON.stringify(nextSuggestions, null, 2), true);
-                await this.setStateAsync('discovery.ignored', JSON.stringify(ignored, null, 2), true);
-                await this.setStateAsync(
-                    'discovery.summary',
-                    `${nextSuggestions.length} Vorschläge offen, ${approved.length} übernommen, ${ignored.length} ignoriert`,
-                    true
-                );
-
-                if (obj.callback) this.sendTo(obj.from, obj.command, { ok: true }, obj.callback);
-                return;
             }
         } catch (err) {
             this.log.error(`onMessage-Fehler (${obj.command}): ${err.message}`);
