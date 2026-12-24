@@ -1,42 +1,66 @@
 {
   "common": {
     "name": "voicecontrol",
-    "version": "0.2.0",
-    "icon": "voicecontrol.svg",
+    "version": "0.2.1",
+    "news": {
+      "0.2.1": {
+        "en": "Added automatic discovery of switchable devices with manual approval lock",
+        "de": "Automatische Erkennung schaltbarer Geräte mit manueller Freigabe-Sperre hinzugefügt"
+      },
+      "0.2.0": {
+        "en": "Initial working voice command matching via voicecontrol.0.command",
+        "de": "Erste funktionsfähige Sprachbefehl-Auswertung über voicecontrol.0.command"
+      }
+    },
+    "title": "VoiceControl",
     "titleLang": {
-      "de": "Voice Control",
-      "en": "Voice Control"
+      "en": "VoiceControl",
+      "de": "VoiceControl"
     },
     "desc": {
-      "de": "Wertet Sprachbefehle aus und schaltet zugeordnete Datenpunkte",
-      "en": "Evaluates voice commands and controls mapped states"
+      "en": "Local voice command adapter for Android / Wear OS with device discovery",
+      "de": "Lokaler Sprachsteuerungs-Adapter für Android / Wear OS mit Geräte-Erkennung"
     },
-    "authors": ["Rüdiger Wahl"],
+    "authors": [
+      "BarneyTheNeufie"
+    ],
+    "licenseInformation": {
+      "type": "free",
+      "license": "MIT"
+    },
     "platform": "Javascript/Node.js",
+    "main": "main.js",
     "mode": "daemon",
-    "type": "general",
-    "enabled": true,
+    "type": "logic",
     "compact": true,
     "connectionType": "local",
     "dataSource": "push",
     "adminUI": {
       "config": "json"
     },
-    "materialize": true
-  },
-  "native": {
-    "commandRules": [
+    "dependencies": [
       {
-        "enabled": true,
-        "phrases": "gute nacht",
-        "matchType": "contains",
-        "targetId": "0_userdata.0.Szenen.Gute_Nacht",
-        "valueType": "boolean",
-        "targetValue": "true",
-        "comment": "Szene Gute Nacht starten"
+        "js-controller": ">=5.0.0"
+      }
+    ],
+    "globalDependencies": [
+      {
+        "admin": ">=6.0.0"
       }
     ]
   },
+  "native": {
+    "scanPrefixes": [
+      "alias.0.",
+      "shelly.",
+      "sonoff.",
+      "tuya.",
+      "ham.",
+      "hs100."
+    ],
+    "autoScanOnStart": true
+  },
+  "objects": [],
   "instanceObjects": [
     {
       "_id": "command",
@@ -82,6 +106,66 @@
       "type": "state",
       "common": {
         "name": "Letzter Fehler",
+        "type": "string",
+        "role": "text",
+        "read": true,
+        "write": false,
+        "def": ""
+      },
+      "native": {}
+    },
+    {
+      "_id": "discovery",
+      "type": "channel",
+      "common": {
+        "name": "Geräte-Erkennung (Vorschläge & Freigaben)"
+      },
+      "native": {}
+    },
+    {
+      "_id": "discovery.suggestions",
+      "type": "state",
+      "common": {
+        "name": "Unbestätigte Geräte-Vorschläge (INAKTIV)",
+        "type": "string",
+        "role": "json",
+        "read": true,
+        "write": true,
+        "def": "[]"
+      },
+      "native": {}
+    },
+    {
+      "_id": "discovery.approved",
+      "type": "state",
+      "common": {
+        "name": "Manuell übernommene Schaltregeln (AKTIV)",
+        "type": "string",
+        "role": "json",
+        "read": true,
+        "write": true,
+        "def": "[]"
+      },
+      "native": {}
+    },
+    {
+      "_id": "discovery.ignored",
+      "type": "state",
+      "common": {
+        "name": "Ignorierte Geräte-IDs",
+        "type": "string",
+        "role": "json",
+        "read": true,
+        "write": true,
+        "def": "[]"
+      },
+      "native": {}
+    },
+    {
+      "_id": "discovery.summary",
+      "type": "state",
+      "common": {
+        "name": "Übersicht Geräte-Erkennung",
         "type": "string",
         "role": "text",
         "read": true,

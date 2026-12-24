@@ -1,15 +1,20 @@
 {
   "name": "iobroker.voicecontrol",
-  "version": "0.1.0",
-  "description": "Sprachbefehle per grafischer Zuordnung mit ioBroker-Datenpunkten verbinden",
-  "author": "Rüdiger Wahl",
-  "license": "MIT",
+  "version": "0.2.1",
+  "description": "Sprachsteuerung für ioBroker mit automatischer Geräte-Erkennung und manueller Freigabe-Sperre",
+  "author": {
+    "name": "BarneyTheNeufie"
+  },
+  "keywords": [
+    "ioBroker",
+    "voicecontrol",
+    "voice",
+    "smart home",
+    "wear os"
+  ],
   "main": "main.js",
-  "keywords": ["ioBroker", "voice", "sprachsteuerung", "wearos"],
+  "license": "MIT",
   "dependencies": {
     "@iobroker/adapter-core": "^3.2.2"
-  },
-  "engines": {
-    "node": ">=18"
   }
 }
