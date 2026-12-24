@@ -16,7 +16,7 @@ class VoiceControl extends utils.Adapter {
     async onReady() {
         await this.subscribeStatesAsync('command');
         await this.setStateAsync('status', { val: 'Bereit', ack: true });
-        this.log.info('VoiceControl gestartet und lauscht auf voicecontrol.0.command');
+        this.log.info('VoiceControl v0.2.0 gestartet und lauscht auf voicecontrol.0.command');
     }
 
     async onStateChange(id, state) {
@@ -54,12 +54,18 @@ class VoiceControl extends utils.Adapter {
                 continue;
             }
 
-            const parsedValue = this.convertValue(rule.targetValue, rule.valueType);
-
             try {
-                await this.setForeignStateAsync(rule.targetId, { val: parsedValue, ack: false });
+                let targetValue;
+
+                if (rule.valueType === 'smart_switch') {
+                    targetValue = await this.resolveSmartSwitchValue(cmd, rule.targetId);
+                } else {
+                    targetValue = this.convertValue(rule.targetValue, rule.valueType);
+                }
+
+                await this.setForeignStateAsync(rule.targetId, { val: targetValue, ack: false });
                 matchedCount++;
-                this.log.info(`Befehl "${rawText}" -> ${rule.targetId} = ${JSON.stringify(parsedValue)}`);
+                this.log.info(`Befehl "${rawText}" -> ${rule.targetId} = ${JSON.stringify(targetValue)}`);
             } catch (err) {
                 const msg = `Fehler bei ${rule.targetId}: ${err.message}`;
                 this.log.error(msg);
@@ -81,6 +87,17 @@ class VoiceControl extends utils.Adapter {
                 ack: true,
             });
         }
+    }
+
+    async resolveSmartSwitchValue(cmd, targetId) {
+        if (/\b(aus|off|ausschalten|ausmachen)\b/.test(cmd)) {
+            return false;
+        }
+        if (/\b(an|ein|on|einschalten|anmachen)\b/.test(cmd)) {
+            return true;
+        }
+        const current = await this.getForeignStateAsync(targetId);
+        return !Boolean(current && current.val);
     }
 
     convertValue(rawValue, valueType) {

@@ -1,7 +1,8 @@
 {
   "common": {
     "name": "voicecontrol",
-    "version": "0.1.0",
+    "version": "0.2.0",
+    "icon": "voicecontrol.svg",
     "titleLang": {
       "de": "Voice Control",
       "en": "Voice Control"

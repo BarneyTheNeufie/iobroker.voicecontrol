@@ -46,10 +46,11 @@
           "type": "select",
           "attr": "valueType",
           "title": "Typ",
-          "width": "10%",
-          "default": "boolean",
+          "width": "14%",
+          "default": "smart_switch",
           "options": [
-            { "value": "boolean", "label": "Boolean" },
+            { "value": "smart_switch", "label": "Smart (an/aus/Toggle)" },
+            { "value": "boolean", "label": "Boolean (fest)" },
             { "value": "number", "label": "Zahl" },
             { "value": "string", "label": "Text" }
           ]
