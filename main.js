@@ -1,127 +1,104 @@
-'use strict';
+// Erlaubte Adapter-Präfixe (alias.0.* hat Vorrang vor nativen Hardware-Adaptern)
+const SCAN_PREFIXES = ['alias.0.', 'shelly.', 'sonoff.', 'tuya.', 'ham.', 'hs100.'];
+const SWITCH_SUFFIX_RE = /\.(switch|power|relay0\.switch|switch\.on|on|state)$/i;
 
-const utils = require('@iobroker/adapter-core');
-
-class VoiceControl extends utils.Adapter {
-    constructor(options) {
-        super({
-            ...options,
-            name: 'voicecontrol',
-        });
-        this.on('ready', this.onReady.bind(this));
-        this.on('stateChange', this.onStateChange.bind(this));
-        this.on('unload', this.onUnload.bind(this));
+/**
+ * Erzeugt einen sauberen, sprechbaren Gerätenamen aus common.name oder Objekt-ID.
+ */
+function generateSpokenName(id, obj) {
+    let raw = '';
+    if (obj && obj.common && obj.common.name) {
+        raw = typeof obj.common.name === 'object'
+            ? (obj.common.name.de || obj.common.name.en || '')
+            : String(obj.common.name);
     }
 
-    async onReady() {
-        await this.subscribeStatesAsync('command');
-        await this.setStateAsync('status', { val: 'Bereit', ack: true });
-        this.log.info('VoiceControl v0.2.0 gestartet und lauscht auf voicecontrol.0.command');
+    // Fallback: vorletztes Segment der ID nutzen (z. B. Wandlampe aus alias.0.Wohnzimmer.Wandlampe.Switch)
+    if (!raw || /^(switch|power|on|state|relay|1|20)$/i.test(raw.trim())) {
+        const parts = id.split('.');
+        raw = parts.length >= 2 ? parts[parts.length - 2] : id;
     }
 
-    async onStateChange(id, state) {
-        if (!state || state.ack) {
-            return;
-        }
-        if (!id.endsWith('.command')) {
-            return;
-        }
-
-        const rawText = String(state.val || '').trim();
-        if (!rawText) {
-            return;
-        }
-
-        const cmd = rawText.toLowerCase();
-        const rules = Array.isArray(this.config.commandRules) ? this.config.commandRules : [];
-        let matchedCount = 0;
-
-        for (const rule of rules) {
-            if (!rule.enabled || !rule.phrases || !rule.targetId) {
-                continue;
-            }
-
-            const phraseList = String(rule.phrases)
-                .split(',')
-                .map((p) => p.trim().toLowerCase())
-                .filter(Boolean);
-
-            const isMatch = phraseList.some((phrase) =>
-                rule.matchType === 'exact' ? cmd === phrase : cmd.includes(phrase)
-            );
-
-            if (!isMatch) {
-                continue;
-            }
-
-            try {
-                let targetValue;
-
-                if (rule.valueType === 'smart_switch') {
-                    targetValue = await this.resolveSmartSwitchValue(cmd, rule.targetId);
-                } else {
-                    targetValue = this.convertValue(rule.targetValue, rule.valueType);
-                }
-
-                await this.setForeignStateAsync(rule.targetId, { val: targetValue, ack: false });
-                matchedCount++;
-                this.log.info(`Befehl "${rawText}" -> ${rule.targetId} = ${JSON.stringify(targetValue)}`);
-            } catch (err) {
-                const msg = `Fehler bei ${rule.targetId}: ${err.message}`;
-                this.log.error(msg);
-                await this.setStateAsync('lastError', { val: msg, ack: true });
-            }
-        }
-
-        if (matchedCount > 0) {
-            await this.setStateAsync('lastMatched', { val: rawText, ack: true });
-            await this.setStateAsync('status', {
-                val: `${matchedCount} Regel(n) ausgeführt`,
-                ack: true,
-            });
-            await this.setStateAsync('lastError', { val: '', ack: true });
-        } else {
-            this.log.warn(`Kein passender Befehl gefunden für: "${rawText}"`);
-            await this.setStateAsync('status', {
-                val: `Unbekannt: ${rawText}`,
-                ack: true,
-            });
-        }
-    }
-
-    async resolveSmartSwitchValue(cmd, targetId) {
-        if (/\b(aus|off|ausschalten|ausmachen)\b/.test(cmd)) {
-            return false;
-        }
-        if (/\b(an|ein|on|einschalten|anmachen)\b/.test(cmd)) {
-            return true;
-        }
-        const current = await this.getForeignStateAsync(targetId);
-        return !Boolean(current && current.val);
-    }
-
-    convertValue(rawValue, valueType) {
-        if (valueType === 'boolean') {
-            return String(rawValue).toLowerCase() === 'true' || String(rawValue) === '1';
-        }
-        if (valueType === 'number') {
-            const num = Number(String(rawValue).replace(',', '.'));
-            return Number.isNaN(num) ? 0 : num;
-        }
-        return String(rawValue ?? '');
-    }
-
-    onUnload(callback) {
-        try {
-            callback();
-        } catch {
-            callback();
-        }
-    }
+    return raw
+        .replace(/[_-]+/g, ' ')
+        .replace(/#[a-f0-9]+#\d+/gi, '')   // Shelly-IDs entfernen
+        .replace(/\b(power|switch|relay\d*|on|state)\b/gi, '')
+        .replace(/\s+/g, ' ')
+        .trim();
 }
 
-if (require.main !== module) {
-    module.exports = (options) => new VoiceControl(options);
-} else {
-    new VoiceControl();
+/**
+ * Scannt alle schaltbaren booleschen Datenpunkte und legt sie als INAKTIVE Vorschläge an.
+ */
+async function scanSwitchableDevices(adapter) {
+    const approved = JSON.parse((await adapter.getStateAsync('discovery.approved'))?.val || '[]');
+    const ignored = JSON.parse((await adapter.getStateAsync('discovery.ignored'))?.val || '[]');
+    const existingSuggestions = JSON.parse((await adapter.getStateAsync('discovery.suggestions'))?.val || '[]');
+
+    const knownIds = new Set([
+        ...approved.map(r => r.targetId),
+        ...ignored,
+        ...existingSuggestions.map(r => r.targetId),
+    ]);
+
+    const view = await adapter.getObjectViewAsync('system', 'state', {
+        startkey: '',
+        endkey: '\u9999',
+    });
+
+    let added = 0;
+
+    for (const row of view.rows || []) {
+        const id = row.id;
+        const obj = row.value;
+        if (!id || !obj || !obj.common) continue;
+        if (!SCAN_PREFIXES.some(p => id.startsWith(p))) continue;
+        if (knownIds.has(id)) continue;
+
+        const c = obj.common;
+        const role = String(c.role || '').toLowerCase();
+        const isSwitchable =
+            c.type === 'boolean' &&
+            c.write !== false &&
+            (role.startsWith('switch') || role === 'button' || SWITCH_SUFFIX_RE.test(id));
+
+        if (!isSwitchable) continue;
+
+        const name = generateSpokenName(id, obj);
+        if (!name || name.length < 2) continue;
+
+        const lowerName = name.toLowerCase();
+        existingSuggestions.push({
+            targetId: id,
+            name,
+            source: id.startsWith('alias.0.') ? 'alias' : 'native',
+            status: 'pending',      // NICHT aktiv!
+            enabled: false,         // Sicherheits-Sperre bis zur manuellen Übernahme
+            actions: [
+                {
+                    intent: 'on',
+                    value: true,
+                    phrases: [`${lowerName} an`, `${lowerName} ein`],
+                },
+                {
+                    intent: 'off',
+                    value: false,
+                    phrases: [`${lowerName} aus`],
+                },
+            ],
+            detectedAt: new Date().toISOString(),
+        });
+
+        knownIds.add(id);
+        added++;
+    }
+
+    await adapter.setStateAsync('discovery.suggestions', JSON.stringify(existingSuggestions, null, 2), true);
+    await adapter.setStateAsync(
+        'discovery.summary',
+        `${existingSuggestions.length} Vorschläge offen (${added} neu), ${approved.length} übernommen, ${ignored.length} ignoriert`,
+        true
+    );
+
+    adapter.log.info(`Voice-Discovery: ${added} neue Geräte-Vorschläge gefunden (warten auf manuelle Übernahme).`);
 }
