@@ -1,0 +1,73 @@
+{
+  "i18n": true,
+  "type": "panel",
+  "items": {
+    "infoText": {
+      "type": "staticText",
+      "text": "Sende Sprachbefehle von der Uhr an den Datenpunkt 'voicecontrol.0.command' (ack: false). Mehrere Synonyme pro Zeile mit Komma trennen.",
+      "xs": 12
+    },
+    "commandRules": {
+      "type": "table",
+      "xs": 12,
+      "items": [
+        {
+          "type": "checkbox",
+          "attr": "enabled",
+          "title": "Aktiv",
+          "width": "7%",
+          "default": true
+        },
+        {
+          "type": "text",
+          "attr": "phrases",
+          "title": "Sprachbefehl(e)",
+          "width": "25%",
+          "placeholder": "licht aus, mach dunkel"
+        },
+        {
+          "type": "select",
+          "attr": "matchType",
+          "title": "Erkennung",
+          "width": "13%",
+          "default": "contains",
+          "options": [
+            { "value": "contains", "label": "Enthält" },
+            { "value": "exact", "label": "Exakt" }
+          ]
+        },
+        {
+          "type": "objectId",
+          "attr": "targetId",
+          "title": "Ziel-Datenpunkt",
+          "width": "25%"
+        },
+        {
+          "type": "select",
+          "attr": "valueType",
+          "title": "Typ",
+          "width": "10%",
+          "default": "boolean",
+          "options": [
+            { "value": "boolean", "label": "Boolean" },
+            { "value": "number", "label": "Zahl" },
+            { "value": "string", "label": "Text" }
+          ]
+        },
+        {
+          "type": "text",
+          "attr": "targetValue",
+          "title": "Wert",
+          "width": "10%",
+          "default": "true"
+        },
+        {
+          "type": "text",
+          "attr": "comment",
+          "title": "Notiz",
+          "width": "10%"
+        }
+      ]
+    }
+  }
+}

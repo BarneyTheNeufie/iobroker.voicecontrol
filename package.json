@@ -1,0 +1,15 @@
+{
+  "name": "iobroker.voicecontrol",
+  "version": "0.1.0",
+  "description": "Sprachbefehle per grafischer Zuordnung mit ioBroker-Datenpunkten verbinden",
+  "author": "Rüdiger Wahl",
+  "license": "MIT",
+  "main": "main.js",
+  "keywords": ["ioBroker", "voice", "sprachsteuerung", "wearos"],
+  "dependencies": {
+    "@iobroker/adapter-core": "^3.2.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "common": {
+    "name": "voicecontrol",
+    "version": "0.1.0",
+    "titleLang": {
+      "de": "Voice Control",
+      "en": "Voice Control"
+    },
+    "desc": {
+      "de": "Wertet Sprachbefehle aus und schaltet zugeordnete Datenpunkte",
+      "en": "Evaluates voice commands and controls mapped states"
+    },
+    "authors": ["Rüdiger Wahl"],
+    "platform": "Javascript/Node.js",
+    "mode": "daemon",
+    "type": "general",
+    "enabled": true,
+    "compact": true,
+    "connectionType": "local",
+    "dataSource": "push",
+    "adminUI": {
+      "config": "json"
+    },
+    "materialize": true
+  },
+  "native": {
+    "commandRules": [
+      {
+        "enabled": true,
+        "phrases": "gute nacht",
+        "matchType": "contains",
+        "targetId": "0_userdata.0.Szenen.Gute_Nacht",
+        "valueType": "boolean",
+        "targetValue": "true",
+        "comment": "Szene Gute Nacht starten"
+      }
+    ]
+  },
+  "instanceObjects": [
+    {
+      "_id": "command",
+      "type": "state",
+      "common": {
+        "name": "Eingehender Sprachbefehl",
+        "type": "string",
+        "role": "text",
+        "read": true,
+        "write": true,
+        "def": ""
+      },
+      "native": {}
+    },
+    {
+      "_id": "lastMatched",
+      "type": "state",
+      "common": {
+        "name": "Zuletzt erkannter Befehl",
+        "type": "string",
+        "role": "text",
+        "read": true,
+        "write": false,
+        "def": ""
+      },
+      "native": {}
+    },
+    {
+      "_id": "status",
+      "type": "state",
+      "common": {
+        "name": "Status der letzten Auswertung",
+        "type": "string",
+        "role": "text",
+        "read": true,
+        "write": false,
+        "def": "Bereit"
+      },
+      "native": {}
+    },
+    {
+      "_id": "lastError",
+      "type": "state",
+      "common": {
+        "name": "Letzter Fehler",
+        "type": "string",
+        "role": "text",
+        "read": true,
+        "write": false,
+        "def": ""
+      },
+      "native": {}
+    }
+  ]
+}
