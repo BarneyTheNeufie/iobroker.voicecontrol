@@ -1,8 +1,12 @@
 {
   "common": {
     "name": "voicecontrol",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "news": {
+      "0.2.2": {
+        "en": "Manual switch scan only; removes legacy auto-detected rules on the first start after update",
+        "de": "Nur manueller Schalter-Scan; entfernt alte automatisch erkannte Regeln beim ersten Start nach dem Update"
+      },
       "0.2.1": {
         "en": "Added automatic discovery of switchable devices with manual approval lock",
         "de": "Automatische Erkennung schaltbarer Geräte mit manueller Freigabe-Sperre hinzugefügt"
@@ -18,8 +22,8 @@
       "de": "VoiceControl"
     },
     "desc": {
-      "en": "Local voice command adapter for Android / Wear OS with device discovery",
-      "de": "Lokaler Sprachsteuerungs-Adapter für Android / Wear OS mit Geräte-Erkennung"
+      "en": "Local voice command adapter for Android / Wear OS with manual, strict switch discovery",
+      "de": "Lokaler Sprachsteuerungs-Adapter für Android / Wear OS mit manueller, strenger Schalter-Erkennung"
     },
     "authors": [
       "BarneyTheNeufie"
@@ -49,17 +53,7 @@
       }
     ]
   },
-  "native": {
-    "scanPrefixes": [
-      "alias.0.",
-      "shelly.",
-      "sonoff.",
-      "tuya.",
-      "ham.",
-      "hs100."
-    ],
-    "autoScanOnStart": true
-  },
+  "native": {},
   "objects": [],
   "instanceObjects": [
     {
