@@ -1,14 +1,21 @@
 # ioBroker.voicecontrol
 
-Schlanker ioBroker-Adapter, um eingehende Sprachbefehle (z. B. von einer Wear-OS-Uhr / Galaxy Watch8) über eine grafische `jsonConfig`-Tabelle mit ioBroker-Datenpunkten zu verknüpfen.
+Lokaler ioBroker-Adapter für Sprachbefehle von Android und Wear OS. Befehle werden über `voicecontrol.0.command` ausgewertet und mit den freigegebenen Regeln verknüpft.
 
 ## Funktionen
 
-- Lauscht auf unbestätigte Änderungen (`ack: false`) im Datenpunkt `voicecontrol.0.command`.
-- Grafische Regel-Tabelle im ioBroker-Admin (`jsonConfig`) inkl. Objekt-Picker.
-- Mehrere Synonyme pro Regel (kommagetrennt).
-- Abgleich über **Enthält** (`contains`) oder **Exakt** (`exact`).
-- Unterstützt die Werttypen `boolean`, `number` und `string`.
+- Grafische Regel-Tabelle im ioBroker-Admin mit Objekt-Picker.
+- Mehrere Synonyme pro Regel; Abgleich mit `contains` oder `exact`.
+- Unterstützt `boolean`, `number` und `string`.
+- Kein automatischer Geräte-Scan beim Start oder Neustart.
+- Der Geräte-Scan wird ausschließlich über den Admin-Button ausgelöst.
+- Ein Scan-Vorschlag wird nur für einen beschreibbaren Boolean-Datenpunkt mit expliziter Rolle `switch` oder `switch.*` angelegt.
+- Unklare Rollen, reine Statuswerte und erkannte Service-/Konfigurationspunkte werden ausgelassen.
+- Neue Scan-Vorschläge sind zunächst deaktiviert und müssen manuell geprüft und freigegeben werden.
+
+## Bereinigung alter Auto-Regeln
+
+Beim ersten Start nach diesem Update werden alte automatisch erkannte Regeln mit dem Kommentar `Auto-Erkennung` entfernt – auch wenn sie zuvor aktiviert wurden. Manuell angelegte Regeln bleiben erhalten. Die Bereinigung aktualisiert die laufende Adapterkonfiguration; ein zusätzlicher Neustart ist nicht nötig. Der Start löst keinen Gerätescan aus.
 
 ## Datenpunkte
 
@@ -19,16 +26,7 @@ Schlanker ioBroker-Adapter, um eingehende Sprachbefehle (z. B. von einer Wear-OS
 | `voicecontrol.0.status` | Status der letzten Auswertung |
 | `voicecontrol.0.lastError` | Letzte Fehlermeldung |
 
-## Installation
+## Installation und Update
 
-### Über GitHub (bei öffentlichem Repository)
-1. Im ioBroker-Admin zu **Adapter** wechseln.
-2. Oben auf das **GitHub-Icon** (*Aus eigener URL installieren*) klicken.
-3. Im Tab **Benutzerdefiniert** die Repository-URL eintragen und installieren.
-4. Instanz `voicecontrol.0` anlegen.
+Im ioBroker-Admin unter **Adapter** über das GitHub-Icon die Repository-URL `https://github.com/BarneyTheNeufie/iobroker.voicecontrol` installieren. Nach dem Update wird die einmalige Bereinigung beim nächsten Start der Instanz ausgeführt. Danach werden Geräte ausschließlich auf ausdrücklichen Klick auf **Geräte jetzt scannen** geprüft.
 
-### Lokal über SSH (z. B. bei privatem Repository)
-```bash
-cd /opt/iobroker
-npm install /pfad/zu/iobroker.voicecontrol
-iobroker add voicecontrol
