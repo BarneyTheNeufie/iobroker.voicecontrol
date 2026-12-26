@@ -4,7 +4,7 @@
   "items": {
     "infoText": {
       "type": "staticText",
-      "text": "Sende Sprachbefehle von der Uhr an 'voicecontrol.0.command' (ack: false). Mehrere Synonyme mit Komma trennen. Kein automatischer Scan beim Start – nutze die Buttons unten.",
+      "text": "Kein automatischer Scan beim Start. Der manuelle Scan übernimmt nur beschreibbare Boolean-Datenpunkte mit expliziter Switch-Rolle; unklare Punkte werden ausgelassen.",
       "xs": 12
     },
     "scanButton": {
@@ -20,7 +20,7 @@
     "clearInactiveButton": {
       "type": "sendTo",
       "variant": "outlined",
-      "label": "Inaktive Auto-Vorschläge löschen",
+      "label": "Inaktive Scan-Vorschläge löschen",
       "command": "clearInactiveAuto",
       "showProcessIndicator": true,
       "xs": 12,
@@ -52,8 +52,14 @@
           "width": "13%",
           "default": "contains",
           "options": [
-            { "value": "contains", "label": "Enthält" },
-            { "value": "exact", "label": "Exakt" }
+            {
+              "value": "contains",
+              "label": "Enthält"
+            },
+            {
+              "value": "exact",
+              "label": "Exakt"
+            }
           ]
         },
         {
@@ -69,10 +75,22 @@
           "width": "14%",
           "default": "smart_switch",
           "options": [
-            { "value": "smart_switch", "label": "Smart (an/aus/Toggle)" },
-            { "value": "boolean", "label": "Boolean (fest)" },
-            { "value": "number", "label": "Zahl" },
-            { "value": "string", "label": "Text" }
+            {
+              "value": "smart_switch",
+              "label": "Smart (an/aus/Toggle)"
+            },
+            {
+              "value": "boolean",
+              "label": "Boolean (fest)"
+            },
+            {
+              "value": "number",
+              "label": "Zahl"
+            },
+            {
+              "value": "string",
+              "label": "Text"
+            }
           ]
         },
         {
