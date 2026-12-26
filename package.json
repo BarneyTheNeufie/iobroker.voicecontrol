@@ -1,7 +1,7 @@
 {
   "name": "iobroker.voicecontrol",
-  "version": "0.2.1",
-  "description": "Sprachsteuerung für ioBroker mit automatischer Geräte-Erkennung und manueller Freigabe-Sperre",
+  "version": "0.2.2",
+  "description": "Sprachsteuerung für ioBroker mit manuellem, streng gefiltertem Schalter-Scan",
   "author": {
     "name": "BarneyTheNeufie"
   },
